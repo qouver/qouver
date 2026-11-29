@@ -14,6 +14,11 @@ those commits.
 
 ### Changed
 
+- The README is a front page again: what the project is, quickstart, the `./task` table, configuration
+  and deployment. The architecture diagram, the directory tree and the Direction C token table moved
+  to `docs/ARCHITECTURE.md`, which the README links. The stale `deploy/` path, gone since `63ee28f`,
+  is corrected to `ops/` in the README and `SECURITY.md`, and the README no longer claims the deploy
+  script reads `QOUVER_API_TARGET`.
 - The Nim floor is `>= 2.2.6` instead of `>= 2.2.0`, matching Qummy 0.6.1's own requirement, so a
   toolchain below 2.2.6 fails at the declared floor instead of inside Qummy.
 - The API builds on Qummy 0.6.1: `qouver.nimble` pins `#0.6.1` instead of `#0.5.1`, and the Docker

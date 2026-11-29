@@ -36,7 +36,7 @@ In scope:
 - the HTTP surface of `apps/api` (`/api/*`, `/healthz`) and its handlers;
 - the contract in `packages/contracts` and the generated client in `packages/api-client`;
 - the static site in `apps/web`, including anything that ships to the browser;
-- `ops/scripts/` and `deploy/`, as written in this repository;
+- `ops/`, including the deploy, rollback and smoke scripts, as written in this repository;
 - anything here that would expose a credential, a token or private content.
 
 Out of scope:
