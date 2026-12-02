@@ -4,11 +4,9 @@ import std/json
 import qummy
 
 proc respondJson*(req: Request, status: int, body: JsonNode) =
+  ## CORS headers are the router middleware's job; this only sets the type.
   var headers: HttpHeaders
   headers["Content-Type"] = "application/json"
-  headers["Access-Control-Allow-Origin"] = "*"
-  headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
-  headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization"
   req.respond(status, headers, $body)
 
 proc respondError*(req: Request, status: int, err: string, message: string) =
@@ -17,10 +15,3 @@ proc respondError*(req: Request, status: int, err: string, message: string) =
     "message": message
   }
   req.respondJson(status, body)
-
-proc respondOptions*(req: Request) =
-  var headers: HttpHeaders
-  headers["Access-Control-Allow-Origin"] = "*"
-  headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
-  headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization"
-  req.respond(204, headers)

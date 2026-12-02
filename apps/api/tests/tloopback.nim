@@ -9,7 +9,7 @@
 ## This test runs the real qummy server on a loopback port in a thread and
 ## writes headers + body in one send(), so it exercises the receive path that
 ## trapped production. It must fail on the unpatched source and pass on the
-## published qummy package, which carries the four copyMem -> moveMem fixes.
+## published qummy package, which carries the copyMem -> moveMem fixes.
 
 import std/[macros, net, os, strutils, unittest]
 import qummy
@@ -18,25 +18,40 @@ import qummy/routers
 const BodySizes = [1, 63, 200, 400, 5000, 200000]
 
 # The compile-time checks below fail if `import qummy` resolves to anything but
-# the installed qummy package (a vendored copy or upstream mummy), or if the
-# receive shifts still use copyMem. Without them a build could silently link an
-# unpatched module.
-macro qummyPackageSource(): untyped =
+# the installed qummy package (a vendored copy or upstream mummy), or if an
+# overlapping receive-buffer shift has regressed to copyMem.
+#
+# The shift sites moved out of the `qummy.nim` facade and into `qummy/*.nim`
+# with Qummy 0.8's modular core, so the check reads the two modules that shift
+# buffers next to the facade instead of a single file.
+macro qummyModuleSource(): untyped =
   let path = getImpl(bindSym("serve", brClosed)).lineInfoObj.filename.replace('\\', '/')
   doAssert path.endsWith("/qummy.nim"),
     "import qummy resolved to " & path & ", expected qummy.nim"
   doAssert "/pkgs2/qummy-" in path or "/pkgs/qummy-" in path or "/nimbledeps/qummy" in path,
     "qummy resolved to " & path &
       ", expected the installed qummy package (nimble pkgs2 or nimbledeps)"
-  newLit(readFile(path))
+  let modulesDir = path.parentDir / "qummy"
+  newLit(
+    readFile(modulesDir / "http_conn.nim") & "\n" &
+    readFile(modulesDir / "ws_conn.nim")
+  )
 
-const QummySrc = qummyPackageSource()
+const QummySrc = qummyModuleSource()
 
 static:
-  doAssert QummySrc.count("moveMem(") == 4,
-    "expected the four overlapping buffer shifts to use moveMem"
-  doAssert QummySrc.count("copyMem(") == 6,
-    "the disjoint copies must stay copyMem; patch touches four sites only"
+  var guardedShifts = 0
+  for line in QummySrc.splitLines():
+    if "overlap-shift-guard" notin line:
+      continue
+    inc guardedShifts
+    doAssert "moveMem(" in line and "copyMem(" notin line,
+      "an overlapping receive-buffer shift must use moveMem: " & line.strip()
+  # The HTTP receive path and the WebSocket frame path both shift a buffer over
+  # itself; Qummy 0.9.1 carries five such sites in http_conn and two in ws_conn.
+  doAssert guardedShifts >= 7,
+    "expected the overlapping receive-buffer shifts to be guarded, found " &
+      $guardedShifts
 
 proc newTestServer(port: Port) {.thread.} =
   var router: Router

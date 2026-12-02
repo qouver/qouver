@@ -3,6 +3,7 @@
 import std/[posix, strutils, atomics]
 import qummy
 import qummy/routers
+import qummy/middlewares
 import ./config
 import ./db
 import ./routes
@@ -70,37 +71,24 @@ proc bindHandler*(handler: RouteHandler, db: Database): RequestHandler =
     handler(db, req)
 
 proc buildRouter*(db: Database): Router =
-  # CORS preflight OPTIONS handling for all endpoints
-  result.options("/**", proc(req: Request) {.gcsafe.} =
-    handleOptions(req)
-  )
-  result.options("/*", proc(req: Request) {.gcsafe.} =
-    handleOptions(req)
-  )
-  result.options("/", proc(req: Request) {.gcsafe.} =
-    handleOptions(req)
-  )
+  # Wildcard origin, the same policy the hand-rolled headers carried: this API
+  # is read cross-origin and carries no credentials. The middleware answers
+  # preflights and folds the headers into 200, 404 and 405 alike.
+  result.use(corsMiddleware(CorsConfig(
+    allowOrigins: @["*"],
+    allowMethods: @["GET", "POST", "OPTIONS"],
+    allowHeaders: @["Content-Type", "Authorization"],
+    maxAge: 600
+  )))
 
   for spec in allRoutes():
     let handleRequest = bindHandler(spec.handler, db)
     let pattern = qummyPattern(spec.path)
-    result.options(pattern, proc(req: Request) {.gcsafe.} =
-      handleOptions(req)
-    )
     case spec.httpMethod
     of hmGet:
       result.get(pattern, handleRequest)
     of hmPost:
       result.post(pattern, handleRequest)
-
-  # Fallback for methodNotAllowed on preflight OPTIONS
-  result.methodNotAllowedHandler = proc(req: Request) {.gcsafe.} =
-    if req.httpMethod == "OPTIONS":
-      handleOptions(req)
-    else:
-      var headers: HttpHeaders
-      headers["Content-Type"] = "text/html"
-      req.respond(405, headers, "<h1>Method Not Allowed</h1>")
 
 proc startServer*(cfg: Config) =
   let db = newDatabase(cfg.databaseUrl)

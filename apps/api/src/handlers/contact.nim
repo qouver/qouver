@@ -1,20 +1,10 @@
 ## Contact form handler
 
-import std/[json, locks, strutils, tables, times]
+import std/[json, strutils]
 import qummy
+import qummy/ratelimit
 import ./common
 import ../db
-
-type
-  ContactRateBucket = object
-    count: int
-    resetAt: float
-
-var
-  contactBuckets: Table[string, ContactRateBucket]
-  rateLimiterLock: Lock
-
-initLock(rateLimiterLock)
 
 proc isTrustedProxy(ip: string): bool =
   ip in ["127.0.0.1", "::1", "::ffff:127.0.0.1", "localhost"] or
@@ -36,36 +26,18 @@ proc extractClientIp(req: Request): string =
         return first
   return effectiveRemote
 
-proc allowContact(ip: string): bool =
-  ## Max 5 contact submissions per 5 minutes per IP
-  const maxSubmissions = 5
-  const windowSec = 300.0
-  {.cast(gcsafe).}:
-    withLock rateLimiterLock:
-      let now = epochTime()
+# Five submissions per five minutes per client, refilled continuously instead
+# of resetting at a window boundary. The limiter is bounded (maxKeys) and
+# sharded, so a flood of distinct addresses cannot grow it without limit.
+let contactLimiter = block:
+  var cfg = defaultRateLimitConfig()
+  cfg.requestsPerSecond = 5.0 / 300.0
+  cfg.burst = 5
+  newRateLimiter(cfg)
 
-      if contactBuckets.len > 1024:
-        var toDel: seq[string] = @[]
-        for k, v in contactBuckets:
-          if now > v.resetAt:
-            toDel.add(k)
-        for k in toDel:
-          contactBuckets.del(k)
-
-      if not contactBuckets.hasKey(ip):
-        contactBuckets[ip] = ContactRateBucket(count: 1, resetAt: now + windowSec)
-        return true
-
-      var b = contactBuckets[ip]
-      if now > b.resetAt:
-        b.count = 1
-        b.resetAt = now + windowSec
-        contactBuckets[ip] = b
-        return true
-
-      inc b.count
-      contactBuckets[ip] = b
-      return b.count <= maxSubmissions
+proc allowContact*(ip: string): bool =
+  ## Max 5 contact submissions per 5 minutes per IP.
+  contactLimiter.take(ip).allowed
 
 proc handleContact*(db: Database, req: Request) {.gcsafe.} =
   let ip = extractClientIp(req)

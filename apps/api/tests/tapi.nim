@@ -1,6 +1,8 @@
-import std/[options, unittest]
+import std/[options, times, unittest]
 import kernel/types
+import qummy/routers
 import ../src/[db, routes, server]
+import ../src/handlers/contact
 
 suite "Qouver API Domain & Database Tests":
   setup:
@@ -72,4 +74,11 @@ suite "Qouver API Domain & Database Tests":
 
   test "router builds with OPTIONS preflight handling":
     let router = buildRouter(db)
-    check router.routes.len >= allRoutes().len
+    check router.routeCount() >= allRoutes().len
+
+  test "contact rate limit allows five submissions then refuses":
+    # Distinct keys per test run: the limiter is process-wide.
+    let client = "203.0.113." & $getTime().toUnix
+    for i in 1 .. 5:
+      check allowContact(client)
+    check not allowContact(client)

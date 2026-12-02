@@ -14,6 +14,31 @@ those commits.
 
 ### Changed
 
+- The API builds on Qummy 0.9.1: `qouver.nimble` pins `#0.9.1` instead of `#0.6.1`, which still
+  requires Nim 2.2.6, so the Docker builder and the CI pin are unchanged. Three spots had to follow
+  the library: `Router.routes` went private in 0.8.0, so the router test reads `routeCount()`; the
+  loopback regression test now reads the receive-buffer shifts from `qummy/http_conn.nim` and
+  `qummy/ws_conn.nim` instead of the single-file `qummy.nim`, which 0.8.0 reduced to a facade; and
+  CORS moved from hand-rolled headers on every handler to `corsMiddleware`.
+- The contact form's rate limit is Qummy's token bucket (`qummy/ratelimit`) instead of a hand-rolled
+  `Table` + `Lock` with a manual expiry sweep: five submissions per five minutes per IP, refilled
+  continuously, bounded by `maxKeys`. The old sweep only ran past 1024 tracked addresses, so the
+  table could outgrow it under a spray of unique clients.
+- CORS is one router middleware (`corsMiddleware`) with the previous policy: wildcard origin, `GET,
+  POST, OPTIONS`, `Content-Type, Authorization`, plus `Access-Control-Max-Age: 600`. The headers now
+  land on every response the router writes, `404` and `405` included, where the old `respondJson`
+  only covered handler output. An unknown path now answers `404` instead of `405` (`OPTIONS /**`
+  used to make every path a known route) and `405` carries an `Allow` header per RFC 9110.
+- `/healthz`, the JSON routes, preflight, `405` and the contact rate limit answer as before. The rest
+  of the 0.9.x surface (`static_files`, `serveUnix`, cookies, Prometheus metrics, `requestId` and
+  `recovery` middleware) stays unused; `clientIp()` was considered for the contact limit and
+  rejected, because it reads only `X-Forwarded-For` and this deployment sits behind Cloudflare, so
+  the limit would collapse onto edge addresses instead of visitors.
+- A root `config.nims` restores the module paths (`shared`, `apps/api/src`) for every `nim`
+  invocation rooted in the repository, not just `./task`. Without it, `nim check apps/api/src/db.nim`
+  and the editor's nimsuggest could not resolve `kernel/types`, so every file under `apps/api/src`
+  showed a wall of cascading "undeclared identifier" errors while `./task` was green. Paths only;
+  dependencies stay declared once in `qouver.nimble`.
 - The README is a front page again: what the project is, quickstart, the `./task` table, configuration
   and deployment. The architecture diagram, the directory tree and the Direction C token table moved
   to `docs/ARCHITECTURE.md`, which the README links. The stale `deploy/` path, gone since `63ee28f`,
