@@ -28,7 +28,7 @@ RUN nim c -d:release -d:GitRev="${GIT_REV}" --opt:speed --hints:off --warnings:o
     -o:/app/qouver-api apps/api/src/main.nim
 
 # Stage 2: Runtime image
-FROM docker.io/library/alpine:3.24
+FROM docker.io/library/alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 
 WORKDIR /app
 RUN apk add --no-cache libpq ca-certificates
