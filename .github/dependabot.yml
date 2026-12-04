@@ -37,3 +37,41 @@ updates:
       prefix: "chore"
     labels:
       - dependencies
+
+  # Base images are pinned by digest, so nothing moves them but this entry: a
+  # weekly bump is the only path a new nginx or alpine gets into the image.
+  # Patch and minor travel together; a major stays its own PR because it changes
+  # what the API and web jobs build.
+  - package-ecosystem: docker
+    directory: /apps/api
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      docker-patch-minor:
+        patterns:
+          - "*"
+        update-types:
+          - patch
+          - minor
+    commit-message:
+      prefix: "chore"
+    labels:
+      - dependencies
+
+  - package-ecosystem: docker
+    directory: /apps/web
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      docker-patch-minor:
+        patterns:
+          - "*"
+        update-types:
+          - patch
+          - minor
+    commit-message:
+      prefix: "chore"
+    labels:
+      - dependencies
