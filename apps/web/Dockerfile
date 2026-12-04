@@ -6,7 +6,7 @@
 # no pnpm store, no source. The build stamps the commit into /healthz, which is the
 # check the deploy script reads before it calls a deploy good (DEPLOY-FLOW.md §13.5).
 
-FROM docker.io/library/node:24-alpine@sha256:da569d43a16b0fb87cfd57abdbf55e8bf7175a19683ebca4328bbddb68061a4c AS builder
+FROM docker.io/library/node:26-alpine@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f AS builder
 
 # pnpm comes from corepack at the version the root package.json pins, so an image
 # built here and an image built in CI resolve the lockfile the same way.
