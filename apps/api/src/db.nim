@@ -4,10 +4,17 @@ import std/[locks, options, strutils, times, sysrand]
 import db_connector/db_postgres
 import kernel/types
 
+const
+  DbRetryMinSeconds = 1.0
+  DbRetryMaxSeconds = 30.0
+
 type
   Database* = ref object
     conn*: Option[DbConn]
     lock*: Lock
+    databaseUrl*: string
+    nextRetryAt*: float
+    retryDelay*: float
     startTime*: float
     inMemoryProjects*: seq[Project]
     inMemoryArticles*: seq[JournalArticle]
@@ -28,40 +35,8 @@ proc readingTime*(paragraphs: seq[string]): string =
       if word.len > 0: inc words
   result = $(max(1, (words + 100) div 200)) & " min read"
 
-proc newDatabase*(databaseUrl: string = ""): Database =
-  new(result)
-  initLock(result.lock)
-  result.conn = none(DbConn)
-  result.startTime = epochTime()
-  result.inMemoryProjects = @[]
-  result.inMemoryArticles = @[]
-  result.inMemorySystems = @[]
-  result.inMemoryInquiries = @[]
-
-  if databaseUrl.len > 0:
-    try:
-      let conn = open("", "", "", databaseUrl)
-      result.conn = some(conn)
-    except CatchableError as e:
-      echo "[DB WARN] Failed to connect to PostgreSQL: ", e.msg, " (falling back to memory data)"
-
-proc isConnected*(db: Database): bool =
-  if db.conn.isSome:
-    try:
-      withLock db.lock:
-        let row = db.conn.get.getRow(sql"SELECT 1")
-        return row.len > 0 and row[0] == "1"
-    except CatchableError:
-      return false
-  false
-
-proc migrate*(db: Database) =
-  if db.conn.isNone:
-    return
-
-  withLock db.lock:
-    let c = db.conn.get
-    c.exec(sql"""
+proc migrateConn(c: DbConn) =
+  c.exec(sql"""
     CREATE TABLE IF NOT EXISTS projects (
       slug VARCHAR(64) PRIMARY KEY,
       index_num VARCHAR(8) NOT NULL,
@@ -78,7 +53,7 @@ proc migrate*(db: Database) =
     );
   """)
 
-    c.exec(sql"""
+  c.exec(sql"""
     CREATE TABLE IF NOT EXISTS journal_articles (
       slug VARCHAR(128) PRIMARY KEY,
       title VARCHAR(256) NOT NULL,
@@ -92,7 +67,7 @@ proc migrate*(db: Database) =
     );
   """)
 
-    c.exec(sql"""
+  c.exec(sql"""
     CREATE TABLE IF NOT EXISTS systems_health (
       slug VARCHAR(64) PRIMARY KEY,
       name VARCHAR(128) NOT NULL,
@@ -103,7 +78,7 @@ proc migrate*(db: Database) =
     );
   """)
 
-    c.exec(sql"""
+  c.exec(sql"""
     CREATE TABLE IF NOT EXISTS inquiries (
       id UUID PRIMARY KEY,
       name VARCHAR(128) NOT NULL,
@@ -114,6 +89,80 @@ proc migrate*(db: Database) =
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
   """)
+
+proc dropConnLocked(db: Database) =
+  if db.conn.isSome:
+    try:
+      db.conn.get.close()
+    except CatchableError:
+      discard
+    db.conn = none(DbConn)
+
+proc tryConnectLocked(db: Database): bool =
+  ## Attempts to open the database when no connection is held. Retries wait
+  ## for the backoff deadline, so health probes and writes cannot hammer a
+  ## database that is down. A successful open also runs the idempotent schema
+  ## check, covering a start that happened before PostgreSQL was ready.
+  if db.databaseUrl.len == 0:
+    return false
+  let now = epochTime()
+  if now < db.nextRetryAt:
+    return false
+  try:
+    let conn = open("", "", "", db.databaseUrl)
+    db.conn = some(conn)
+    db.retryDelay = DbRetryMinSeconds
+    db.nextRetryAt = 0.0
+    try:
+      migrateConn(conn)
+    except CatchableError as e:
+      echo "[DB WARN] Schema check failed after connect: ", e.msg
+    return true
+  except CatchableError as e:
+    echo "[DB WARN] Failed to connect to PostgreSQL: ", e.msg,
+      " (falling back to memory data; retry in ", db.retryDelay.int, "s)"
+    db.nextRetryAt = now + db.retryDelay
+    db.retryDelay = min(db.retryDelay * 2, DbRetryMaxSeconds)
+    return false
+
+proc newDatabase*(databaseUrl: string = ""): Database =
+  new(result)
+  initLock(result.lock)
+  result.conn = none(DbConn)
+  result.databaseUrl = databaseUrl
+  result.nextRetryAt = 0.0
+  result.retryDelay = DbRetryMinSeconds
+  result.startTime = epochTime()
+  result.inMemoryProjects = @[]
+  result.inMemoryArticles = @[]
+  result.inMemorySystems = @[]
+  result.inMemoryInquiries = @[]
+
+  if databaseUrl.len > 0:
+    discard tryConnectLocked(result)
+
+proc isConnected*(db: Database): bool =
+  withLock db.lock:
+    if db.conn.isSome:
+      try:
+        let row = db.conn.get.getRow(sql"SELECT 1")
+        if row.len > 0 and row[0] == "1":
+          return true
+      except CatchableError:
+        discard
+      # The socket opened earlier is dead. Drop it so the next step reconnects.
+      dropConnLocked(db)
+      db.nextRetryAt = 0.0
+    if db.conn.isNone:
+      return tryConnectLocked(db)
+  false
+
+proc migrate*(db: Database) =
+  withLock db.lock:
+    if db.conn.isNone:
+      discard tryConnectLocked(db)
+    if db.conn.isSome:
+      migrateConn(db.conn.get)
 
 proc seedMemory*(db: Database) =
   ## Default initial seeds loaded into memory.
@@ -321,12 +370,7 @@ proc bytesToHex(bytes: openArray[byte]): string =
 
 proc close*(db: Database) =
   withLock db.lock:
-    if db.conn.isSome:
-      try:
-        db.conn.get.close()
-      except CatchableError:
-        discard
-      db.conn = none(DbConn)
+    dropConnLocked(db)
   deinitLock(db.lock)
 
 proc addInquiry*(db: Database, name, email, subject, message: string): ContactInquiry =
@@ -348,6 +392,8 @@ proc addInquiry*(db: Database, name, email, subject, message: string): ContactIn
   )
 
   withLock db.lock:
+    if db.conn.isNone:
+      discard tryConnectLocked(db)
     if db.conn.isSome:
       try:
         db.conn.get.exec(sql"""
@@ -357,6 +403,8 @@ proc addInquiry*(db: Database, name, email, subject, message: string): ContactIn
       except CatchableError as e:
         echo "[DB ERR] Failed to insert inquiry to postgres: ", e.msg
         result.status = "queued_local"
+        dropConnLocked(db)
+        db.nextRetryAt = 0.0
 
     if db.inMemoryInquiries.len >= 500:
       db.inMemoryInquiries.delete(0)

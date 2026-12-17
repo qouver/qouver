@@ -72,6 +72,16 @@ suite "Qouver API Domain & Database Tests":
     joinThreads(threads)
     check not db.isConnected()
 
+  test "failed database connection retries with backoff and falls back to memory":
+    let offline = newDatabase("postgresql://postgres@127.0.0.1:1/qouver")
+    check offline.conn.isNone
+    check not offline.isConnected()
+    check offline.nextRetryAt > 0.0
+    let inquiry = offline.addInquiry("Offline", "offline@example.com", "Hi", "Stored locally")
+    check inquiry.status == "received"
+    check offline.inMemoryInquiries.len == 1
+    offline.close()
+
   test "router builds with OPTIONS preflight handling":
     let router = buildRouter(db)
     check router.routeCount() >= allRoutes().len
