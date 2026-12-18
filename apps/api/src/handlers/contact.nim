@@ -3,6 +3,7 @@
 import std/[json, strutils]
 import qummy
 import qummy/ratelimit
+import kernel/types
 import ./common
 import ../db
 
@@ -69,7 +70,12 @@ proc handleContact*(db: Database, req: Request) {.gcsafe.} =
     req.respondError(400, "VALIDATION_FAILED", "Payload fields exceed maximum allowable length")
     return
 
-  let inquiry = db.addInquiry(name, email, subject, message)
+  var inquiry: ContactInquiry
+  try:
+    inquiry = db.addInquiry(name, email, subject, message)
+  except DbUnavailableError:
+    req.respondError(503, "DATABASE_UNAVAILABLE", "Database is temporarily unavailable. Please try again later.")
+    return
 
   let resNode = %*{
     "id": inquiry.id,

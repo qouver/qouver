@@ -54,12 +54,15 @@ proc main() =
     startServer(cfg)
   of "migrate":
     echo "[MIGRATE] Running database migrations..."
-    let db = newDatabase(cfg.databaseUrl)
-    if db.conn.isSome:
-      db.migrate()
-      echo "[MIGRATE] Completed successfully."
-    else:
+    if cfg.databaseUrl.len == 0:
       echo "[MIGRATE ERR] Cannot run migrations without QOUVER_DATABASE_URL"
+      quit(1)
+    let db = newDatabase(cfg.databaseUrl, prod = true)
+    if db.conn.isNone:
+      echo "[MIGRATE ERR] Cannot connect to PostgreSQL"
+      quit(1)
+    db.migrate()
+    echo "[MIGRATE] Completed successfully."
   else:
     echo "Unknown role: ", role
     quit(1)

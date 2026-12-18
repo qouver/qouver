@@ -82,6 +82,15 @@ suite "Qouver API Domain & Database Tests":
     check offline.inMemoryInquiries.len == 1
     offline.close()
 
+  test "prod database failure fails closed instead of storing in memory":
+    let offline = newDatabase("postgresql://postgres@127.0.0.1:1/qouver", prod = true)
+    check offline.conn.isNone
+    check not offline.isConnected()
+    expect DbUnavailableError:
+      discard offline.addInquiry("Offline", "offline@example.com", "Hi", "Must fail")
+    check offline.inMemoryInquiries.len == 0
+    offline.close()
+
   test "router builds with OPTIONS preflight handling":
     let router = buildRouter(db)
     check router.routeCount() >= allRoutes().len

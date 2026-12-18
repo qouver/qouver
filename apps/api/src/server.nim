@@ -91,7 +91,8 @@ proc buildRouter*(db: Database): Router =
       result.post(pattern, handleRequest)
 
 proc startServer*(cfg: Config) =
-  let db = newDatabase(cfg.databaseUrl)
+  let prod = cfg.env.toLowerAscii() in ["prod", "production"]
+  let db = newDatabase(cfg.databaseUrl, prod = prod)
   db.seedMemory()
   if cfg.databaseUrl.len > 0:
     db.migrate()

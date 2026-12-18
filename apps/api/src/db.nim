@@ -9,10 +9,13 @@ const
   DbRetryMaxSeconds = 30.0
 
 type
+  DbUnavailableError* = object of CatchableError
+
   Database* = ref object
     conn*: Option[DbConn]
     lock*: Lock
     databaseUrl*: string
+    prod*: bool
     nextRetryAt*: float
     retryDelay*: float
     startTime*: float
@@ -125,11 +128,12 @@ proc tryConnectLocked(db: Database): bool =
     db.retryDelay = min(db.retryDelay * 2, DbRetryMaxSeconds)
     return false
 
-proc newDatabase*(databaseUrl: string = ""): Database =
+proc newDatabase*(databaseUrl: string = "", prod = false): Database =
   new(result)
   initLock(result.lock)
   result.conn = none(DbConn)
   result.databaseUrl = databaseUrl
+  result.prod = prod
   result.nextRetryAt = 0.0
   result.retryDelay = DbRetryMinSeconds
   result.startTime = epochTime()
@@ -392,6 +396,7 @@ proc addInquiry*(db: Database, name, email, subject, message: string): ContactIn
   )
 
   withLock db.lock:
+    var stored = false
     if db.conn.isNone:
       discard tryConnectLocked(db)
     if db.conn.isSome:
@@ -400,12 +405,17 @@ proc addInquiry*(db: Database, name, email, subject, message: string): ContactIn
           INSERT INTO inquiries (id, name, email, subject, message, status, created_at)
           VALUES (?, ?, ?, ?, ?, ?, ?)
         """, result.id, result.name, result.email, result.subject, result.message, result.status, result.createdAt)
+        stored = true
       except CatchableError as e:
         echo "[DB ERR] Failed to insert inquiry to postgres: ", e.msg
         result.status = "queued_local"
         dropConnLocked(db)
         db.nextRetryAt = 0.0
 
-    if db.inMemoryInquiries.len >= 500:
-      db.inMemoryInquiries.delete(0)
-    db.inMemoryInquiries.add(result)
+    if db.prod:
+      if not stored:
+        raise newException(DbUnavailableError, "PostgreSQL is unavailable; inquiry was not stored")
+    else:
+      if db.inMemoryInquiries.len >= 500:
+        db.inMemoryInquiries.delete(0)
+      db.inMemoryInquiries.add(result)

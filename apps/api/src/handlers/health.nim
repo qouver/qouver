@@ -13,11 +13,14 @@ proc handleHealth*(db: Database, req: Request) {.gcsafe.} =
   let uptime = int(epochTime() - db.startTime)
 
   let body = %*{
-    "status": "ok",
+    "status": if isDbOk: "ok" else: "degraded",
     "database": if isDbOk: "connected" else: "disconnected",
     "version": "0.1.0",
     "revision": GitRev,
     "uptimeSeconds": uptime
   }
 
-  req.respondJson(200, body)
+  if db.prod and not isDbOk:
+    req.respondJson(503, body)
+  else:
+    req.respondJson(200, body)

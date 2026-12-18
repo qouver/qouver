@@ -546,6 +546,17 @@ for i in $(seq 1 15); do
 done
 
 if [ "$HEALTHY" -eq 1 ]; then
+  # The health body proves the process revision; this proves the container
+  # itself is the tagged :local image and not a leftover from an earlier tag.
+  LOCAL_ID="$(podman image inspect -f '{{.Id}}' localhost/qouver-api:local 2>/dev/null || true)"
+  RUNNING_ID="$(podman inspect -f '{{.Image}}' qouver-api 2>/dev/null || true)"
+  if [ -z "$LOCAL_ID" ] || [ "$RUNNING_ID" != "$LOCAL_ID" ]; then
+    log "ERROR: qouver-api health answered revision $REV but container image '${RUNNING_ID:-<empty>}' is not :local '${LOCAL_ID:-<empty>}'"
+    HEALTHY=0
+  fi
+fi
+
+if [ "$HEALTHY" -eq 1 ]; then
   log "==> Health gate passed (200 OK, revision $LIVE_REV)"
 else
   PREV_REV=$(cat "$STATE_FILE" 2>/dev/null || true)
@@ -584,5 +595,20 @@ podman image prune -f >/dev/null 2>&1 || true
 
 # 10. Record deployed revision (and the digest it resolved to, when pulled)
 printf '%s\n' "$REV" > "$STATE_FILE"
-[ -n "${IMAGE_DIGEST:-}" ] && printf '%s %s\n' "$REV" "${IMAGE_DIGEST##*@}" > "$APP_DIR/.deployed_image"
+DEPLOYED_DIGEST="$(podman image inspect -f '{{.Digest}}' localhost/qouver-api:local 2>/dev/null || true)"
+[ -n "$DEPLOYED_DIGEST" ] || DEPLOYED_DIGEST="${IMAGE_DIGEST:-}"
+DEPLOYED_DIGEST="${DEPLOYED_DIGEST##*@}"
+if [ -n "$DEPLOYED_DIGEST" ]; then
+  printf '%s %s\n' "$REV" "$DEPLOYED_DIGEST" > "$APP_DIR/.deployed_image"
+else
+  rm -f "$APP_DIR/.deployed_image"
+fi
+DEPLOYED_WEB_DIGEST="$(podman image inspect -f '{{.Digest}}' localhost/qouver-web:local 2>/dev/null || true)"
+[ -n "$DEPLOYED_WEB_DIGEST" ] || DEPLOYED_WEB_DIGEST="${WEB_DIGEST:-}"
+DEPLOYED_WEB_DIGEST="${DEPLOYED_WEB_DIGEST##*@}"
+if [ -n "$DEPLOYED_WEB_DIGEST" ]; then
+  printf '%s %s\n' "$REV" "$DEPLOYED_WEB_DIGEST" > "$APP_DIR/.deployed_web_image"
+else
+  rm -f "$APP_DIR/.deployed_web_image"
+fi
 log "==> Deployment completed successfully for $REPO ($REV)"
